@@ -1,3 +1,171 @@
+import React, { useEffect, useMemo, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Activity, ArrowDownRight, ArrowUpRight, BarChart3, Check, ChevronDown,
+  CircleHelp, Compass, ExternalLink, Film, Globe2, LayoutDashboard, Menu,
+  Plus, Search, Settings2, ShieldCheck, Trash2, Trophy, Video, X
+} from "lucide-react";
+import {
+  Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart,
+  ResponsiveContainer, Tooltip, XAxis, YAxis
+} from "recharts";
+import { supabase } from "./supabase";
+import "./style.css";
+
+const countrySeed = [
+  ["NL","Netherlands","🇳🇱"],["US","United States","🇺🇸"],["FR","France","🇫🇷"],
+  ["JP","Japan","🇯🇵"],["BR","Brazil","🇧🇷"],["AU","Australia","🇦🇺"],
+  ["DE","Germany","🇩🇪"],["GB","United Kingdom","🇬🇧"],["IT","Italy","🇮🇹"],
+  ["ES","Spain","🇪🇸"],["SE","Sweden","🇸🇪"],["NO","Norway","🇳🇴"],
+  ["FI","Finland","🇫🇮"],["PL","Poland","🇵🇱"],["MX","Mexico","🇲🇽"],
+  ["CA","Canada","🇨🇦"],["AR","Argentina","🇦🇷"],["ZA","South Africa","🇿🇦"],
+  ["TR","Turkey","🇹🇷"],["TH","Thailand","🇹🇭"],["ID","Indonesia","🇮🇩"],
+  ["NZ","New Zealand","🇳🇿"],["CH","Switzerland","🇨🇭"],["AT","Austria","🇦🇹"]
+].map(([code,name,flag])=>({code,name,flag}));
+
+const demoVideos = [
+  {id:"v1",title:"I Tried to Guess 25 Countries in a Row",published_at:"2025-11-18",youtube_id:"",thumbnail_url:"",youtube_url:"https://www.youtube.com/results?search_query=GeoGuessr",description:"DEMO DATA — replace with the creator's real video."},
+  {id:"v2",title:"Can I Identify Every European Country?",published_at:"2025-10-04",youtube_id:"",thumbnail_url:"",youtube_url:"https://www.youtube.com/results?search_query=GeoGuessr",description:"DEMO DATA — replace with the creator's real video."},
+  {id:"v3",title:"The Hardest GeoGuessr Challenge",published_at:"2025-08-21",youtube_id:"",thumbnail_url:"",youtube_url:"https://www.youtube.com/results?search_query=GeoGuessr",description:"DEMO DATA — replace with the creator's real video."},
+  {id:"v4",title:"I Played GeoGuessr With No Moving",published_at:"2025-06-12",youtube_id:"",thumbnail_url:"",youtube_url:"https://www.youtube.com/results?search_query=GeoGuessr",description:"DEMO DATA — replace with the creator's real video."},
+  {id:"v5",title:"Can You Beat My Country Streak?",published_at:"2025-03-02",youtube_id:"",thumbnail_url:"",youtube_url:"https://www.youtube.com/results?search_query=GeoGuessr",description:"DEMO DATA — replace with the creator's real video."}
+];
+
+const demoRounds = [
+  ["v1",1,"NL","NL",5000],["v1",2,"FR","FR",4890],["v1",3,"JP","KR",1200],["v1",4,"US","US",4700],["v1",5,"BR","BR",4500],
+  ["v2",1,"DE","DE",4980],["v2",2,"IT","IT",4900],["v2",3,"PL","CZ",2100],["v2",4,"SE","SE",4800],["v2",5,"ES","ES",4700],
+  ["v3",1,"AU","AU",4300],["v3",2,"ZA","NA",900],["v3",3,"TR","TR",4600],["v3",4,"TH","TH",4200],["v3",5,"ID","MY",1800],
+  ["v4",1,"CA","CA",4700],["v4",2,"GB","GB",4900],["v4",3,"NO","NO",4800],["v4",4,"FI","SE",2300],["v4",5,"CH","CH",4950],
+  ["v5",1,"MX","MX",4500],["v5",2,"AR","AR",4400],["v5",3,"NZ","AU",1800],["v5",4,"AT","AT",4900],["v5",5,"NL","NL",5000]
+].map((r,i)=>({id:"r"+(i+1),video_id:r[0],round_number:r[1],actual_country_code:r[2],guessed_country_code:r[3],score:r[4]}));
+
+const countryName = code => countrySeed.find(c=>c.code===code)?.name || code || "Unknown";
+const countryFlag = code => countrySeed.find(c=>c.code===code)?.flag || "🌐";
+const fmtDate = value => value ? new Date(value+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}) : "No date";
+const readStore = (key, fallback) => { try { const v=localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; } };
+
+function App(){
+  const [videos,setVideos]=useState(()=>readStore("geostats-videos",demoVideos));
+  const [rounds,setRounds]=useState(()=>readStore("geostats-rounds",demoRounds));
+  const [page,setPage]=useState("Overview");
+  const [selectedVideo,setSelectedVideo]=useState(null);
+  const [query,setQuery]=useState("");
+  const [mobileNav,setMobileNav]=useState(false);
+  const [modal,setModal]=useState(null);
+  const [toast,setToast]=useState("");
+  const [videoForm,setVideoForm]=useState({title:"",published_at:"",youtube_url:""});
+  const [roundForm,setRoundForm]=useState({video_id:"",round_number:"",actual_country_code:"NL",guessed_country_code:"NL",score:""});
+  const [activeFilter,setActiveFilter]=useState("All time");
+  const [isDemo,setIsDemo]=useState(()=>readStore("geostats-demo",true));
+  const [cloudLoading,setCloudLoading]=useState(!!supabase);
+  const [cloudError,setCloudError]=useState("");
+  const [session,setSession]=useState(null);
+  const [isAdmin,setIsAdmin]=useState(false);
+
+  function notify(message){setToast(message)}
+
+  useEffect(()=>{if(!supabase)return;let alive=true;
+    async function loadCloud(){
+      setCloudLoading(true);setCloudError("");
+      const [{data:videoData,error:videoError},{data:roundData,error:roundError}]=await Promise.all([
+        supabase.from("videos").select("*").order("published_at",{ascending:false}),
+        supabase.from("rounds").select("*").order("round_number",{ascending:true})
+      ]);
+      if(!alive)return;
+      if(videoError||roundError){setCloudError(videoError?.message||roundError?.message||"Could not load cloud data.");setCloudLoading(false);return;}
+      setVideos(videoData||[]);setRounds(roundData||[]);setIsDemo(false);setCloudLoading(false);
+    }
+    supabase.auth.getSession().then(({data})=>{if(alive)setSession(data.session||null)});
+    const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,nextSession)=>setSession(nextSession));
+    loadCloud();
+    return ()=>{alive=false;subscription.unsubscribe()};
+  },[]);
+
+  useEffect(()=>{
+    let alive=true;
+    async function checkAdmin(){
+      if(!supabase||!session?.user){setIsAdmin(false);return;}
+      const {data,error}=await supabase.from("admin_users").select("user_id").eq("user_id",session.user.id).maybeSingle();
+      if(alive)setIsAdmin(!error&&!!data);
+    }
+    checkAdmin();return ()=>{alive=false};
+  },[session]);
+
+  useEffect(()=>{if(!supabase){localStorage.setItem("geostats-videos",JSON.stringify(videos));localStorage.setItem("geostats-rounds",JSON.stringify(rounds));localStorage.setItem("geostats-demo",JSON.stringify(isDemo));}},[videos,rounds,isDemo]);
+  useEffect(()=>{if(toast){const t=setTimeout(()=>setToast(""),3000);return()=>clearTimeout(t)}},[toast]);
+  useEffect(()=>{
+    const onNavCountries=()=>setPage("Countries");
+    const onNavVideos=()=>setPage("Videos");
+    document.addEventListener("navigate-countries",onNavCountries);
+    document.addEventListener("navigate-videos",onNavVideos);
+    return ()=>{document.removeEventListener("navigate-countries",onNavCountries);document.removeEventListener("navigate-videos",onNavVideos)};
+  },[]);
+
+  const videoMap=useMemo(()=>Object.fromEntries(videos.map(v=>[v.id,v])),[videos]);
+  const filteredRounds=useMemo(()=>activeFilter==="All time"?rounds:rounds.filter(r=>videoMap[r.video_id]?.published_at?.startsWith(activeFilter)),[rounds,activeFilter,videoMap]);
+  const stats=useMemo(()=>{const valid=filteredRounds.filter(r=>r.actual_country_code&&r.guessed_country_code);const correct=valid.filter(r=>r.actual_country_code===r.guessed_country_code);const unique=new Set(valid.map(r=>r.actual_country_code));return {videos:activeFilter==="All time"?videos.length:new Set(filteredRounds.map(r=>r.video_id)).size,rounds:filteredRounds.length,correct:correct.length,incorrect:valid.length-correct.length,accuracy:valid.length?Math.round(correct.length/valid.length*100):0,unique:unique.size,valid:valid.length}},[videos,filteredRounds,activeFilter]);
+  const countryStats=useMemo(()=>{const map={};filteredRounds.forEach(r=>{if(!r.actual_country_code)return;const code=r.actual_country_code;map[code]??={code,name:countryName(code),flag:countryFlag(code),seen:0,correct:0,wrong:0};map[code].seen++;if(r.guessed_country_code===code)map[code].correct++;else map[code].wrong++});return Object.values(map).sort((a,b)=>b.correct-a.correct||b.seen-a.seen)},[filteredRounds]);
+  const videoStats=useMemo(()=>videos.map(v=>{const rs=filteredRounds.filter(r=>r.video_id===v.id);const valid=rs.filter(r=>r.actual_country_code&&r.guessed_country_code);const correct=valid.filter(r=>r.actual_country_code===r.guessed_country_code).length;return {...v,rounds:rs.length,correct,accuracy:valid.length?Math.round(correct/valid.length*100):0,score:rs.reduce((sum,r)=>sum+(Number(r.score)||0),0)}}).sort((a,b)=>(b.published_at||"").localeCompare(a.published_at||"")),[videos,filteredRounds]);
+  const topCountries=countryStats.slice(0,7);
+  const monthly=useMemo(()=>{const months={};rounds.forEach(r=>{const date=videoMap[r.video_id]?.published_at;if(!date)return;const key=date.slice(0,7);months[key]??={month:new Date(key+"-15").toLocaleDateString("en-US",{month:"short",year:"2-digit"}),correct:0,total:0};if(r.actual_country_code&&r.guessed_country_code){months[key].total++;if(r.actual_country_code===r.guessed_country_code)months[key].correct++}});return Object.values(months).sort((a,b)=>a.month.localeCompare(b.month)).map(m=>({...m,accuracy:m.total?Math.round(m.correct/m.total*100):0}))},[rounds,videoMap]);
+  const years=["All time",...Array.from(new Set(videos.map(v=>v.published_at?.slice(0,4)).filter(Boolean))).sort().reverse()];
+  const currentVideo=selectedVideo?videos.find(v=>v.id===selectedVideo):null;
+  const videoRounds=currentVideo?rounds.filter(r=>r.video_id===currentVideo.id).sort((a,b)=>a.round_number-b.round_number):[];
+
+  async function addVideo(e){
+    e.preventDefault();if(!isAdmin){notify("Sign in with an authorized admin account first.");return}if(!videoForm.title.trim()){notify("Add a video title first.");return}
+    const match=videoForm.youtube_url.match(/(?:v=|youtu\.be\/)([\w-]{11})/);
+    const next={title:videoForm.title.trim(),published_at:videoForm.published_at||null,youtube_url:videoForm.youtube_url||null,youtube_id:match?.[1]||null,thumbnail_url:match?.[1]?`https://img.youtube.com/vi/${match[1]}/hqdefault.jpg`:null,description:""};
+    if(supabase){const {data,error}=await supabase.from("videos").insert(next).select().single();if(error){notify(`Could not save video: ${error.message}`);return}setVideos(v=>[data,...v])}else{const local={...next,id:crypto.randomUUID()};setVideos(v=>[local,...v])}
+    setVideoForm({title:"",published_at:"",youtube_url:""});setModal(null);setIsDemo(false);notify("Video added.");
+  }
+  async function addRound(e){
+    e.preventDefault();if(!isAdmin){notify("Sign in with an authorized admin account first.");return}if(!roundForm.video_id){notify("Choose a video.");return}
+    const next={video_id:roundForm.video_id,round_number:Number(roundForm.round_number)||1,actual_country_code:roundForm.actual_country_code,guessed_country_code:roundForm.guessed_country_code,score:roundForm.score===""?null:Number(roundForm.score)};
+    if(supabase){const {data,error}=await supabase.from("rounds").insert(next).select().single();if(error){notify(`Could not save round: ${error.message}`);return}setRounds(r=>[...r,data])}else{setRounds(r=>[...r,{...next,id:crypto.randomUUID()}])}
+    setRoundForm(f=>({...f,round_number:String(rounds.filter(r=>r.video_id===f.video_id).length+2),score:""}));setModal(null);setIsDemo(false);notify("Round added.");
+  }
+  async function deleteVideo(id){if(!isAdmin){notify("Admin access required.");return}if(!confirm("Delete this video and all its rounds?"))return;
+    if(supabase){const {error}=await supabase.from("videos").delete().eq("id",id);if(error){notify(`Could not delete video: ${error.message}`);return}}
+    setVideos(v=>v.filter(x=>x.id!==id));setRounds(r=>r.filter(x=>x.video_id!==id));if(selectedVideo===id){setSelectedVideo(null);setPage("Videos")}notify("Video deleted.");
+  }
+  async function deleteRound(id){if(!isAdmin){notify("Admin access required.");return}if(supabase){const {error}=await supabase.from("rounds").delete().eq("id",id);if(error){notify(`Could not delete round: ${error.message}`);return}}setRounds(r=>r.filter(x=>x.id!==id));notify("Round deleted.")}
+  function resetDemo(){if(supabase){notify("Demo reset is disabled while cloud storage is connected.");return}if(!confirm("Reset the app to its fictional demo data? Your local edits will be lost."))return;setVideos(demoVideos);setRounds(demoRounds);setIsDemo(true);setSelectedVideo(null);setPage("Overview");notify("Demo data restored.")}
+  function openVideo(id){setSelectedVideo(id);setPage("Video detail")}
+  const nav=[["Overview",LayoutDashboard],["Videos",Film],["Countries",Globe2],["Statistics",BarChart3]];
+  const pageTitle=selectedVideo&&page==="Video detail"?"Video details":page;
+  const navClick=p=>{setPage(p);setSelectedVideo(null);setMobileNav(false)};
+
+  return <div className="app-shell">
+    <aside className={`sidebar ${mobileNav?"mobile-open":""}`}>
+      <div className="brand"><div className="brand-mark"><Compass size={21}/></div><div><b>GeoStats</b><span>CREATOR ANALYTICS</span></div><button className="mobile-close icon-btn" onClick={()=>setMobileNav(false)}><X size={18}/></button></div>
+      <div className="workspace-label">WORKSPACE</div>
+      <nav>{nav.map(([label,Icon])=><button key={label} className={`nav-item ${page===label||(label==="Videos"&&page==="Video detail")?"active":""}`} onClick={()=>navClick(label)}><Icon size={18}/><span>{label}</span>{label==="Videos"&&<span className="nav-count">{videos.length}</span>}</button>)}</nav>
+      <div className="sidebar-bottom"><div className="creator-card"><div className="avatar">GG</div><div><b>Creator dashboard</b><span>GeoGuessr channel</span></div><span className="online-dot"/></div><button className={`nav-item ${page==="Admin"?"active":""}`} onClick={()=>{setPage("Admin");setSelectedVideo(null);setMobileNav(false)}}><Settings2 size={18}/><span>Admin & data</span></button><div className="sidebar-foot">GEOSTATS <span>v1.1</span></div></div>
+    </aside>
+    {mobileNav&&<div className="scrim" onClick={()=>setMobileNav(false)}/>}
+    <main className="main-area">
+      <header className="topbar"><button className="mobile-menu icon-btn" onClick={()=>setMobileNav(true)}><Menu size={20}/></button><div className="breadcrumbs">Workspace <span>/</span> <b>{pageTitle}</b></div><div className="top-actions"><div className="sync-status"><span className={supabase&&!cloudLoading&&!cloudError?"connected-dot":""}/>{!supabase?"Local data":cloudLoading?"Connecting…":cloudError?"Cloud error":"Cloud data"}</div>{session?.user&&<span className="small muted">{session.user.email}</span>}<div className="profile" title={session?.user?.email||"Not signed in"}>{session?.user?.email?.[0]?.toUpperCase()||"E"}</div></div></header>
+      <div className="content">
+        {cloudError&&<div className="data-warning"><CircleHelp size={16}/><span>Could not load Supabase data: {cloudError}. Check the project URL, anon key, table names and read policies.</span></div>}
+        {isDemo&&!supabase&&<div className="demo-banner"><div className="demo-icon"><ShieldCheck size={16}/></div><div><b>Preview mode · fictional demo data</b><span>These numbers are examples, not the YouTuber's real results. Add verified videos and rounds in Admin.</span></div><button onClick={()=>setPage("Admin")}>Add real data <ArrowUpRight size={14}/></button></div>}
+        {page==="Overview"&&<Overview stats={stats} years={years} activeFilter={activeFilter} setActiveFilter={setActiveFilter} topCountries={topCountries} videoStats={videoStats} monthly={monthly} openVideo={openVideo} countryStats={countryStats}/>}
+        {page==="Videos"&&<Videos videos={videoStats} query={query} setQuery={setQuery} openVideo={openVideo} deleteVideo={deleteVideo}/>}
+        {page==="Video detail"&&currentVideo&&<VideoDetail video={currentVideo} rounds={videoRounds} deleteRound={deleteRound} onBack={()=>setPage("Videos")}/>}
+        {page==="Countries"&&<Countries countryStats={countryStats} rounds={filteredRounds}/>}
+        {page==="Statistics"&&<Statistics stats={stats} monthly={monthly} videoStats={videoStats} countryStats={countryStats}/>}
+        {page==="Admin"&&<Admin videos={videos} rounds={rounds} setModal={setModal} resetDemo={resetDemo} isDemo={isDemo} supabaseConnected={!!supabase} session={session} isAdmin={isAdmin} cloudLoading={cloudLoading} onSignIn={async(email,password)=>{const {error}=await supabase.auth.signInWithPassword({email,password});if(error)notify(`Login failed: ${error.message}`);else notify("Signed in. Checking admin access…")}} onSignOut={async()=>{await supabase.auth.signOut();notify("Signed out.")}} onDeleteVideo={deleteVideo}/>}
+      </div>
+      <footer className="footer"><span>GEOSTATS ANALYTICS</span><span>Built for GeoGuessr video tracking · {supabase?"Supabase cloud storage":"Browser storage mode"}</span></footer>
+    </main>
+    {modal==="video"&&<Modal title="Add a YouTube video" onClose={()=>setModal(null)}><form className="form-stack" onSubmit={addVideo}><Field label="Video title"><input required value={videoForm.title} onChange={e=>setVideoForm({...videoForm,title:e.target.value})} placeholder="e.g. Guessing 50 countries"/></Field><Field label="Publish date"><input type="date" value={videoForm.published_at} onChange={e=>setVideoForm({...videoForm,published_at:e.target.value})}/></Field><Field label="YouTube URL"><input value={videoForm.youtube_url} onChange={e=>setVideoForm({...videoForm,youtube_url:e.target.value})} placeholder="https://youtube.com/watch?v=..."/></Field><div className="form-note">A YouTube thumbnail is generated automatically when the URL contains a video ID.</div><button className="primary-btn" type="submit" disabled={!isAdmin}><Plus size={16}/> Save video</button></form></Modal>}
+    {modal==="round"&&<Modal title="Add a GeoGuessr round" onClose={()=>setModal(null)}><form className="form-stack" onSubmit={addRound}><Field label="Video"><select required value={roundForm.video_id} onChange={e=>setRoundForm({...roundForm,video_id:e.target.value})}><option value="">Select a video</option>{videos.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select></Field><Field label="Round number"><input required type="number" min="1" value={roundForm.round_number} onChange={e=>setRoundForm({...roundForm,round_number:e.target.value})}/></Field><div className="form-grid"><Field label="Actual country"><CountrySelect value={roundForm.actual_country_code} onChange={v=>setRoundForm({...roundForm,actual_country_code:v})}/></Field><Field label="Guessed country"><CountrySelect value={roundForm.guessed_country_code} onChange={v=>setRoundForm({...roundForm,guessed_country_code:v})}/></Field></div><Field label="Score (optional)"><input type="number" min="0" value={roundForm.score} onChange={e=>setRoundForm({...roundForm,score:e.target.value})} placeholder="e.g. 4820"/></Field><div className="form-note">Correctness is calculated automatically by comparing the two countries.</div><button className="primary-btn" type="submit" disabled={!isAdmin}><Plus size={16}/> Save round</button></form></Modal>}
+    {toast&&<div className="toast"><Check size={16}/>{toast}</div>}
+  </div>;
+}
+function Field({label,children}){return <label className="field"><span>{label}</span>{children}</label>}
+function CountrySelect({value,onChange}){return <select value={value} onChange={e=>onChange(e.target.value)}>{countrySeed.map(c=><option key={c.code} value={c.code}>{c.flag} {c.name}</option>)}</select>}
+function PageHeading({eyebrow,title,description,action}){return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</div>}
 function StatCard({label,value,sub,icon:Icon,tone="blue",trend}){return <div className="stat-card"><div className="stat-top"><span>{label}</span><div className={`stat-icon ${tone}`}><Icon size={17}/></div></div><div className="stat-value">{value}</div><div className="stat-sub">{trend&&<span className="trend"><ArrowUpRight size={13}/>{trend}</span>}{sub}</div></div>}
 function Overview({stats,years,activeFilter,setActiveFilter,topCountries,videoStats,monthly,openVideo,countryStats}){
  const best=[...videoStats].sort((a,b)=>b.correct-a.correct)[0];
