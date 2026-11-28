@@ -115,7 +115,7 @@ const [
   const videoMap=useMemo(()=>Object.fromEntries(videos.map(v=>[v.id,v])),[videos]);
   const filteredRounds=useMemo(()=>activeFilter==="All time"?rounds:rounds.filter(r=>videoMap[r.video_id]?.published_at?.startsWith(activeFilter)),[rounds,activeFilter,videoMap]);
   const stats=useMemo(()=>{const valid=filteredRounds.filter(r=>r.actual_country_code&&r.guessed_country_code);const correct=valid.filter(r=>r.actual_country_code===r.guessed_country_code);const unique=new Set(valid.map(r=>r.actual_country_code));return {videos:activeFilter==="All time"?videos.length:new Set(filteredRounds.map(r=>r.video_id)).size,rounds:filteredRounds.length,correct:correct.length,incorrect:valid.length-correct.length,accuracy:valid.length?Math.round(correct.length/valid.length*100):0,unique:unique.size,valid:valid.length}},[videos,filteredRounds,activeFilter]);
-  const countryStats=useMemo(()=>{const map={};filteredRounds.forEach(r=>{if(!r.actual_country_code)return;const code=r.actual_country_code;map[code]??={code,name:countryName(code),flag:countryFlag(code),seen:0,correct:0,wrong:0};map[code].seen++;if(r.guessed_country_code===code)map[code].correct++;else map[code].wrong++});return Object.values(map).sort((a,b)=>b.correct-a.correct||b.seen-a.seen)},[filteredRounds]);
+  const countryStats=useMemo(()=>{const map={};filteredRounds.forEach(r=>{if(!r.actual_country_code)return;const code=r.actual_country_code;map[code]??={code,name:countryName(code,countries),flag:countryFlag(code,countries),seen:0,correct:0,wrong:0};map[code].seen++;if(r.guessed_country_code===code)map[code].correct++;else map[code].wrong++});return Object.values(map).sort((a,b)=>b.correct-a.correct||b.seen-a.seen)},[filteredRounds,countries]);
   const videoStats=useMemo(()=>videos.map(v=>{const rs=filteredRounds.filter(r=>r.video_id===v.id);const valid=rs.filter(r=>r.actual_country_code&&r.guessed_country_code);const correct=valid.filter(r=>r.actual_country_code===r.guessed_country_code).length;return {...v,rounds:rs.length,correct,accuracy:valid.length?Math.round(correct/valid.length*100):0,score:rs.reduce((sum,r)=>sum+(Number(r.score)||0),0)}}).sort((a,b)=>(b.published_at||"").localeCompare(a.published_at||"")),[videos,filteredRounds]);
   const topCountries=countryStats.slice(0,7);
   const monthly=useMemo(()=>{const months={};rounds.forEach(r=>{const date=videoMap[r.video_id]?.published_at;if(!date)return;const key=date.slice(0,7);months[key]??={month:new Date(key+"-15").toLocaleDateString("en-US",{month:"short",year:"2-digit"}),correct:0,total:0};if(r.actual_country_code&&r.guessed_country_code){months[key].total++;if(r.actual_country_code===r.guessed_country_code)months[key].correct++}});return Object.values(months).sort((a,b)=>a.month.localeCompare(b.month)).map(m=>({...m,accuracy:m.total?Math.round(m.correct/m.total*100):0}))},[rounds,videoMap]);
@@ -170,12 +170,38 @@ const [
       <footer className="footer"><span>GEOSTATS ANALYTICS</span><span>Built for GeoGuessr video tracking · {supabase?"Supabase cloud storage":"Browser storage mode"}</span></footer>
     </main>
     {modal==="video"&&<Modal title="Add a YouTube video" onClose={()=>setModal(null)}><form className="form-stack" onSubmit={addVideo}><Field label="Video title"><input required value={videoForm.title} onChange={e=>setVideoForm({...videoForm,title:e.target.value})} placeholder="e.g. Guessing 50 countries"/></Field><Field label="Publish date"><input type="date" value={videoForm.published_at} onChange={e=>setVideoForm({...videoForm,published_at:e.target.value})}/></Field><Field label="YouTube URL"><input value={videoForm.youtube_url} onChange={e=>setVideoForm({...videoForm,youtube_url:e.target.value})} placeholder="https://youtube.com/watch?v=..."/></Field><div className="form-note">A YouTube thumbnail is generated automatically when the URL contains a video ID.</div><button className="primary-btn" type="submit" disabled={!isAdmin}><Plus size={16}/> Save video</button></form></Modal>}
-    {modal==="round"&&<Modal title="Add a GeoGuessr round" onClose={()=>setModal(null)}><form className="form-stack" onSubmit={addRound}><Field label="Video"><select required value={roundForm.video_id} onChange={e=>setRoundForm({...roundForm,video_id:e.target.value})}><option value="">Select a video</option>{videos.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select></Field><Field label="Round number"><input required type="number" min="1" value={roundForm.round_number} onChange={e=>setRoundForm({...roundForm,round_number:e.target.value})}/></Field><div className="form-grid"><Field label="Actual country"><CountrySelect value={roundForm.actual_country_code} onChange={v=>setRoundForm({...roundForm,actual_country_code:v})}/></Field><Field label="Guessed country"><CountrySelect value={roundForm.guessed_country_code} onChange={v=>setRoundForm({...roundForm,guessed_country_code:v})}/></Field></div><Field label="Score (optional)"><input type="number" min="0" value={roundForm.score} onChange={e=>setRoundForm({...roundForm,score:e.target.value})} placeholder="e.g. 4820"/></Field><div className="form-note">Correctness is calculated automatically by comparing the two countries.</div><button className="primary-btn" type="submit" disabled={!isAdmin}><Plus size={16}/> Save round</button></form></Modal>}
+  {modal==="round"&&<Modal title="Add a GeoGuessr round" onClose={()=>setModal(null)}><form className="form-stack" onSubmit={addRound}><Field label="Video"><select required value={roundForm.video_id} onChange={e=>setRoundForm({...roundForm,video_id:e.target.value})}><option value="">Select a video</option>{videos.map(v=><option key={v.id} value={v.id}>{v.title}</option>)}</select></Field><Field label="Round number"><input required type="number" min="1" value={roundForm.round_number} onChange={e=>setRoundForm({...roundForm,round_number:e.target.value})}/></Field><div className="form-grid">
+  <Field label="Actual country">
+    <CountrySelect
+      value={roundForm.actual_country_code}
+      countries={countries}
+      onChange={v=>setRoundForm({...roundForm,actual_country_code:v})}
+    />
+  </Field>
+
+  <Field label="Guessed country">
+    <CountrySelect
+      value={roundForm.guessed_country_code}
+      countries={countries}
+      onChange={v=>setRoundForm({...roundForm,guessed_country_code:v})}
+    />
+  </Field>
+</div><Field label="Score (optional)"><input type="number" min="0" value={roundForm.score} onChange={e=>setRoundForm({...roundForm,score:e.target.value})} placeholder="e.g. 4820"/></Field><div className="form-note">Correctness is calculated automatically by comparing the two countries.</div><button className="primary-btn" type="submit" disabled={!isAdmin}><Plus size={16}/> Save round</button></form></Modal>}
     {toast&&<div className="toast"><Check size={16}/>{toast}</div>}
   </div>;
 }
 function Field({label,children}){return <label className="field"><span>{label}</span>{children}</label>}
-function CountrySelect({value,onChange}){return <select value={value} onChange={e=>onChange(e.target.value)}>{countrySeed.map(c=><option key={c.code} value={c.code}>{c.flag} {c.name}</option>)}</select>}
+function CountrySelect({value,onChange,countries}){
+  return (
+    <select value={value} onChange={e=>onChange(e.target.value)}>
+      {countries.map(c=>(
+        <option key={c.code} value={c.code}>
+          {c.flag} {c.name}
+        </option>
+      ))}
+    </select>
+  );
+}
 function PageHeading({eyebrow,title,description,action}){return <div className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</div>}
 function StatCard({label,value,sub,icon:Icon,tone="blue",trend}){return <div className="stat-card"><div className="stat-top"><span>{label}</span><div className={`stat-icon ${tone}`}><Icon size={17}/></div></div><div className="stat-value">{value}</div><div className="stat-sub">{trend&&<span className="trend"><ArrowUpRight size={13}/>{trend}</span>}{sub}</div></div>}
 function Overview({stats,years,activeFilter,setActiveFilter,topCountries,videoStats,monthly,openVideo,countryStats}){
