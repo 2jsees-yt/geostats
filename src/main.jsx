@@ -39,14 +39,18 @@ const demoRounds = [
   ["v5",1,"MX","MX",4500],["v5",2,"AR","AR",4400],["v5",3,"NZ","AU",1800],["v5",4,"AT","AT",4900],["v5",5,"NL","NL",5000]
 ].map((r,i)=>({id:"r"+(i+1),video_id:r[0],round_number:r[1],actual_country_code:r[2],guessed_country_code:r[3],score:r[4]}));
 
-const countryName = code => countrySeed.find(c=>c.code===code)?.name || code || "Unknown";
-const countryFlag = code => countrySeed.find(c=>c.code===code)?.flag || "🌐";
+const countryName = (code,countries=countrySeed) =>
+  countries.find(c=>c.code===code)?.name || code || "Unknown";
+
+const countryFlag = (code,countries=countrySeed) =>
+  countries.find(c=>c.code===code)?.flag || "🌐";
 const fmtDate = value => value ? new Date(value+"T12:00:00").toLocaleDateString("en-US",{month:"short",day:"numeric",year:"numeric"}) : "No date";
 const readStore = (key, fallback) => { try { const v=localStorage.getItem(key); return v ? JSON.parse(v) : fallback; } catch { return fallback; } };
 
 function App(){
   const [videos,setVideos]=useState(()=>readStore("geostats-videos",demoVideos));
   const [rounds,setRounds]=useState(()=>readStore("geostats-rounds",demoRounds));
+  const [countries,setCountries]=useState(countrySeed);
   const [page,setPage]=useState("Overview");
   const [selectedVideo,setSelectedVideo]=useState(null);
   const [query,setQuery]=useState("");
@@ -66,14 +70,21 @@ function App(){
 
   useEffect(()=>{if(!supabase)return;let alive=true;
     async function loadCloud(){
-      setCloudLoading(true);setCloudError("");
-      const [{data:videoData,error:videoError},{data:roundData,error:roundError}]=await Promise.all([
-        supabase.from("videos").select("*").order("published_at",{ascending:false}),
-        supabase.from("rounds").select("*").order("round_number",{ascending:true})
-      ]);
+const [
+  {data:videoData,error:videoError},
+  {data:roundData,error:roundError},
+  {data:countryData,error:countryError}
+]=await Promise.all([
+  supabase.from("videos").select("*").order("published_at",{ascending:false}),
+  supabase.from("rounds").select("*").order("round_number",{ascending:true}),
+  supabase.from("countries").select("*").order("name",{ascending:true})
+]);
       if(!alive)return;
-      if(videoError||roundError){setCloudError(videoError?.message||roundError?.message||"Could not load cloud data.");setCloudLoading(false);return;}
-      setVideos(videoData||[]);setRounds(roundData||[]);setIsDemo(false);setCloudLoading(false);
+      if(videoError||roundError||countryError){setCloudError(videoError?.message||roundError?.message||"Could not load cloud data.");setCloudLoading(false);return;}
+      setVideos(videoData||[]);
+      setRounds(roundData||[]);
+      setCountries(countryData||[]);
+      setIsDemo(false);setCloudLoading(false);
     }
     supabase.auth.getSession().then(({data})=>{if(alive)setSession(data.session||null)});
     const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,nextSession)=>setSession(nextSession));
